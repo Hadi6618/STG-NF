@@ -213,9 +213,9 @@ python train_eval.py --dataset ShanghaiTech --attention triplet \
 
 | Method | Stream | ShanghaiTech (Micro AUC) | Avenue (Micro AUC) |
 | :-- | :-- | ---: | ---: |
-| **STG-NF** | Pose | **84%** | **57.0%** |
+| **STG-NF** | Pose | **84%** | **64.2%** |
 | MULDE | Appearance | 79.7% | 81.4% |
-| PRISM (fusion) | Both | 89.9% | 82.8% |
+| PRISM (fusion) | Both | 89.9% | 83% |
 
 STG-NF is the stronger stream on ShanghaiTech (84% vs. MULDE's 79.7%) where
 behavioural anomalies are dominant, but underperforms on Avenue (57%) where
