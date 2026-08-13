@@ -1,9 +1,22 @@
 import os
+import re
 import json
 from posixpath import basename
 import argparse
 import shutil
 
+
+def _frame_index_from_image_id(image_id):
+    """Extract the numeric frame index from an AlphaPose ``image_id``.
+
+    AlphaPose names frames either ``0.jpg`` (video mode) or the original
+    image filename such as ``frame_0000.jpg`` (image-directory mode). The
+    downstream pipeline expects integer-like frame keys, so keep only the
+    trailing run of digits.
+    """
+    stem = os.path.splitext(os.path.basename(image_id))[0]
+    match = re.search(r'(\d+)$', stem)
+    return match.group(1) if match else stem
 
 def convert_data_format(data, split='None'):
     if split == 'testing':
@@ -15,8 +28,8 @@ def convert_data_format(data, split='None'):
 
     data_new = dict()
     for item in data:
-        frame_idx_str = item['image_id'][:-4]  # '0.jpg' -> '0'
-        frame_idx_str = frame_idx_str.zfill(num_digits)  # '0' -> '000'
+        frame_idx_str = _frame_index_from_image_id(item['image_id'])
+        frame_idx_str = frame_idx_str.zfill(num_digits)
         person_idx_str = str(item['idx'])
         keypoints = item['keypoints']
         scores = item['score']
@@ -68,8 +81,8 @@ def create_command(alphapose_dir, video_filename, out_dir, is_video=False):
 def main():
     # parse command line
     ap = argparse.ArgumentParser()
-    ap.add_argument('--dir', dest='dir', type=str, required=True, help='video\images dir')
-    ap.add_argument('--outdir', dest='outdir', type=str, required=True, help='video\images outdir')
+    ap.add_argument('--dir', dest='dir', type=str, required=True, help='video/images dir')
+    ap.add_argument('--outdir', dest='outdir', type=str, required=True, help='video/images outdir')
     ap.add_argument('--alphapose_dir', dest='alphapose_dir', type=str, required=True, help='alphapose_dir')
     ap.add_argument('--video', dest='video', action='store_true', help='is video')
     # args = vars(ap.parse_args())

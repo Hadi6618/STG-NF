@@ -16,7 +16,7 @@ def get_ab_labels(global_data_np_ab, segs_meta_ab, path_to_vid_dir='', segs_root
         fn.replace("alphapose_tracked_person.json", "annotations") for fn in clip_list if fn.endswith('.json'))
     labels = np.ones_like(global_data_np_ab)
     for clip in tqdm(clip_list):
-        type, scene_id, clip_id = re.findall('(abnormal|normal)_scene_(\d+)_scenario(.*)_annotations.*', clip)[0]
+        type, scene_id, clip_id = re.findall(r'(abnormal|normal)_scene_(\d+)_scenario(.*)_annotations.*', clip)[0]
         if type == "normal":
             continue
         clip_id = type + "_" + clip_id
