@@ -24,7 +24,7 @@ class PoseSegDataset(Dataset):
 
     def __init__(self, path_to_json_dir, path_to_vid_dir=None, normalize_pose_segs=True, return_indices=False,
                  return_metadata=False, debug=False, return_global=True, evaluate=False, abnormal_train_path=None,
-                 **dataset_args):
+                 clip_files=None, **dataset_args):
         super().__init__()
         self.args = dataset_args
         self.path_to_json = path_to_json_dir
@@ -51,13 +51,13 @@ class PoseSegDataset(Dataset):
         self.seg_stride = dataset_args.get('seg_stride', 1)
         self.segs_data_np, self.segs_meta, self.person_keys, self.global_data_np, \
         self.global_data, self.segs_score_np = \
-            gen_dataset(path_to_json_dir, num_clips=num_clips, ret_keys=True,
+            gen_dataset(path_to_json_dir, num_clips=num_clips, clip_files=clip_files, ret_keys=True,
                         ret_global_data=return_global, **dataset_args)
         self.segs_meta = np.array(self.segs_meta)
         if abnormal_train_path is not None:
             self.segs_data_np_ab, self.segs_meta_ab, self.person_keys_ab, self.global_data_np_ab, \
             self.global_data_ab, self.segs_score_np_ab = \
-                gen_dataset(abnormal_train_path, num_clips=num_clips, ret_keys=True,
+                gen_dataset(abnormal_train_path, num_clips=num_clips, clip_files=clip_files, ret_keys=True,
                             ret_global_data=return_global, **dataset_args)
             self.segs_meta_ab = np.array(self.segs_meta_ab)
             ab_labels = get_ab_labels(self.segs_data_np_ab, self.segs_meta_ab, path_to_vid_dir, abnormal_train_path)
@@ -126,6 +126,21 @@ def get_dataset_and_loader(args, trans_list, only_test=False):
                     'train_seg_conf_th': args.train_seg_conf_th, 'specific_clip': args.specific_clip}
     dataset, loader = dict(), dict()
     splits = ['train', 'test'] if not only_test else ['test']
+
+    # Deterministic clip-level hold-out for validation-based early stopping.
+    val_fraction = getattr(args, 'val_fraction', 0.0)
+    train_clip_files = None
+    val_clip_files = None
+    if (not only_test) and val_fraction > 0:
+        all_files = sorted([fn for fn in os.listdir(args.pose_path['train'])
+                            if fn.endswith('tracked_person.json')])
+        stride = max(2, int(round(1.0 / val_fraction)))
+        val_clip_files = set(all_files[::stride])
+        train_clip_files = [fn for fn in all_files if fn not in val_clip_files]
+        if not val_clip_files or not train_clip_files:
+            raise ValueError('val_fraction={} leaves an empty train/val split ({} clips)'.format(
+                val_fraction, len(all_files)))
+
     for split in splits:
         evaluate = split == 'test'
         abnormal_train_path = args.pose_path_train_abnormal if split == 'train' else None
@@ -133,12 +148,29 @@ def get_dataset_and_loader(args, trans_list, only_test=False):
         dataset_args['trans_list'] = trans_list[:args.num_transform] if split == 'train' else None
         dataset_args['seg_stride'] = args.seg_stride if split == 'train' else 1  # No strides for test set
         dataset_args['vid_path'] = args.vid_path[split]
+        clip_files = train_clip_files if split == 'train' else None
         dataset[split] = PoseSegDataset(args.pose_path[split], path_to_vid_dir=args.vid_path[split],
                                         normalize_pose_segs=normalize_pose_segs,
                                         evaluate=evaluate,
                                         abnormal_train_path=abnormal_train_path,
+                                        clip_files=clip_files,
                                         **dataset_args)
         loader[split] = DataLoader(dataset[split], **loader_args, shuffle=(split == 'train'))
+
+    if val_clip_files is not None:
+        # Validation split behaves like test: no augmentation, stride 1, evaluate mode.
+        val_args = dict(dataset_args)
+        val_args['trans_list'] = None
+        val_args['seg_stride'] = 1
+        val_args['vid_path'] = args.vid_path['train']
+        dataset['val'] = PoseSegDataset(args.pose_path['train'], path_to_vid_dir=args.vid_path['train'],
+                                        normalize_pose_segs=args.global_pose_segs,
+                                        evaluate=True,
+                                        abnormal_train_path=None,
+                                        clip_files=list(val_clip_files),
+                                        **val_args)
+        loader['val'] = DataLoader(dataset['val'], **loader_args, shuffle=False)
+
     if only_test:
         loader['train'] = None
     return dataset, loader
@@ -152,8 +184,8 @@ def shanghaitech_hr_skip(shanghaitech_hr, scene_id, clip_id):
     return False
 
 
-def gen_dataset(person_json_root, num_clips=None, kp18_format=True, ret_keys=False, ret_global_data=True,
-                **dataset_args):
+def gen_dataset(person_json_root, num_clips=None, clip_files=None, kp18_format=True, ret_keys=False,
+                ret_global_data=True, **dataset_args):
     segs_data_np = []
     segs_score_np = []
     segs_meta = []
@@ -168,7 +200,9 @@ def gen_dataset(person_json_root, num_clips=None, kp18_format=True, ret_keys=Fal
 
     dir_list = os.listdir(person_json_root)
     json_list = sorted([fn for fn in dir_list if fn.endswith('tracked_person.json')])
-    if num_clips is not None:
+    if clip_files is not None:
+        json_list = [fn for fn in json_list if fn in clip_files]
+    elif num_clips is not None:
         json_list = [json_list[num_clips]]  # For debugging purposes
     for person_dict_fn in tqdm(json_list):
         if dataset == "UBnormal":
