@@ -37,7 +37,7 @@ def main():
     model_args = init_model_params(args, dataset)
     model = STG_NF(**model_args)
     num_of_params = calc_num_of_params(model)
-    trainer = Trainer(args, model, loader['train'], loader['test'], val_loader=loader.get('val'),
+    trainer = Trainer(args, model, loader['train'], loader['test'], test_dataset=dataset['test'],
                       optimizer_f=init_optimizer(args.model_optimizer, lr=args.model_lr),
                       scheduler_f=init_scheduler(args.model_sched, lr=args.model_lr, epochs=args.epochs))
     if pretrained:

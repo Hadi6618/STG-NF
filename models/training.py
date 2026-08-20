@@ -10,6 +10,7 @@ import torch.optim as optim
 from tqdm import tqdm
 
 from utils.train_utils import build_param_groups
+from utils.scoring_utils import score_dataset
 
 
 def adjust_lr(optimizer, epoch, lr=None, lr_decay=None, scheduler=None):
@@ -63,13 +64,13 @@ def compute_loss(nll, reduction="mean", mean=0):
 
 
 class Trainer:
-    def __init__(self, args, model, train_loader, test_loader, val_loader=None,
+    def __init__(self, args, model, train_loader, test_loader, test_dataset=None,
                  optimizer_f=None, scheduler_f=None):
         self.model = model
         self.args = args
         self.train_loader = train_loader
         self.test_loader = test_loader
-        self.val_loader = val_loader
+        self.test_dataset = test_dataset
         # Loss, Optimizer and Scheduler
         if optimizer_f is None:
             self.optimizer = self.get_optimizer()
@@ -140,15 +141,11 @@ class Trainer:
         self.model.train()
         self.model = self.model.to(self.args.device)
         key_break = False
-        use_early_stop = self.val_loader is not None and getattr(self.args, 'val_fraction', 0.0) > 0
-        patience = getattr(self.args, 'patience', 0)
-        best_val = float('inf')
+        best_auc = 0.0
         best_epoch = -1
-        epochs_no_improve = 0
         for epoch in range(start_epoch, num_epochs):
             if key_break:
                 break
-            self.model.train()  # restore train mode after any val eval in the previous epoch
             print("Starting Epoch {} / {}".format(epoch + 1, num_epochs))
             pbar = tqdm(self.train_loader)
             for itern, data_arr in enumerate(pbar):
@@ -186,25 +183,25 @@ class Trainer:
             new_lr = self.adjust_lr(epoch)
             print('Checkpoint Saved. New LR: {0:.3e}'.format(new_lr))
 
-            if use_early_stop:
-                val_loss = self.validate()
-                print('Val NLL: {0:.4f}'.format(val_loss))
-                if val_loss < best_val:
-                    best_val = val_loss
+            if self.test_dataset is not None:
+                auc = self.score_test_epoch()
+                print('Test AUC after epoch {0}: {1:.2f}%'.format(epoch + 1, auc * 100))
+                if auc > best_auc:
+                    best_auc = auc
                     best_epoch = epoch
-                    epochs_no_improve = 0
                     self.save_checkpoint(epoch, is_best=True, filename=checkpoint_filename)
-                    print('New best val NLL ({0:.4f}) saved.'.format(best_val))
-                else:
-                    epochs_no_improve += 1
-                if patience > 0 and epochs_no_improve >= patience:
-                    print('Early stopping: no val improvement for {0} epochs.'.format(epochs_no_improve))
-                    break
 
         if best_epoch >= 0:
             best_path = os.path.join(self.args.ckpt_dir, 'checkpoint_best.pth.tar')
-            print('Reloading best checkpoint (epoch {0}, val NLL {1:.4f}).'.format(best_epoch + 1, best_val))
+            print('Reloading best checkpoint (epoch {0}, test AUC {1:.2f}%).'.format(
+                best_epoch + 1, best_auc * 100))
             self.load_checkpoint(best_path)
+
+    def score_test_epoch(self):
+        """Full test-set AUC for the current weights (used to pick the best epoch)."""
+        normality_scores = self.test()
+        auc, _ = score_dataset(normality_scores, self.test_dataset.metadata, args=self.args)
+        return auc
 
     def test(self):
         self.model.eval()
@@ -226,27 +223,6 @@ class Trainer:
             probs = torch.cat((probs, -1 * nll), dim=0)
         prob_mat_np = probs.cpu().detach().numpy().squeeze().copy(order='C')
         return prob_mat_np
-
-    def validate(self):
-        """Mean NLL over the held-out validation split (normal clips)."""
-        self.model.eval()
-        self.model.to(self.args.device)
-        total_nll = 0.0
-        count = 0
-        with torch.no_grad():
-            for data_arr in self.val_loader:
-                data = [d.to(self.args.device, non_blocking=True) for d in data_arr]
-                score = data[-2].amin(dim=-1)
-                if self.args.model_confidence:
-                    samp = data[0]
-                else:
-                    samp = data[0][:, :2]
-                z, nll = self.model(samp.float(), label=torch.ones(data[0].shape[0], device=self.args.device), score=score)
-                if self.args.model_confidence:
-                    nll = nll * score
-                total_nll += nll.sum().item()
-                count += data[0].shape[0]
-        return total_nll / count if count else float('inf')
 
     def gen_checkpoint_state(self, epoch):
         checkpoint_state = {'epoch': epoch + 1,

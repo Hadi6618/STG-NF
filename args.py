@@ -70,10 +70,6 @@ def init_parser(default_data_dir='data/', default_exp_dir='data/exp_dir'):
     parser.add_argument('--checkpoint', type=str, metavar='model', help="Path to a pretrained model")
     parser.add_argument('--batch_size', type=int, default=256,  metavar='B', help='Batch size for train')
     parser.add_argument('--epochs', '-model_e', type=int, default=8, metavar='E', help = 'Number of epochs per cycle')
-    parser.add_argument('--val_fraction', type=float, default=0.0,
-                        help='Fraction of training clips held out for validation-based early stopping (0 = disabled)')
-    parser.add_argument('--patience', type=int, default=0,
-                        help='Early stopping patience in epochs (0 = disabled; used with --val_fraction)')
     parser.add_argument('--model_optimizer', '-model_o', type=str, default='adamx', metavar='model_OPT', help = "Optimizer")
     parser.add_argument('--model_sched', '-model_s', type=str, default='exp_decay', metavar='model_SCH', help = "Optimization LR scheduler")
     parser.add_argument('--model_lr', type=float, default=5e-4, metavar='LR', help='Optimizer Learning Rate Parameter')
