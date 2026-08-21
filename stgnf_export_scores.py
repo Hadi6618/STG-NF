@@ -1,6 +1,8 @@
 # STG-NF frame-level score exporter for the STG-NF + MULDE ensemble.
 # Mirrors the test-eval flow of train_eval.py but also serialises per-clip,
-# per-frame anomaly scores into stgnf_scores.pkl.
+# per-frame anomaly scores into stgnf_scores.pkl. The pickle metadata carries
+# both Micro AUC (all frames concatenated) and Macro AUC (mean per-video AUC,
+# single-class videos skipped).
 
 import argparse
 import os
@@ -70,6 +72,49 @@ def _per_clip_per_frame_scores(normality_scores, dataset, args):
     return out
 
 
+def _average_ranks(values):
+    """1-based ranks with average tie handling (matches roc_auc_score)."""
+    order = np.argsort(values, kind="mergesort")
+    sorted_vals = values[order]
+    ranks = np.empty(values.size, dtype=np.float64)
+    i = 0
+    while i < values.size:
+        j = i
+        while j + 1 < values.size and sorted_vals[j + 1] == sorted_vals[i]:
+            j += 1
+        ranks[order[i : j + 1]] = 0.5 * (i + j) + 1.0
+        i = j + 1
+    return ranks
+
+
+def macro_auc_from_scores_by_video(scores_by_video):
+    """Mean per-video AUC over the exported (smoothed) scores.
+
+    Videos whose labels contain a single class (fully normal clips) cannot
+    yield a per-video AUC and are skipped; the same convention is used by
+    the MULDE notebook and the PRISM fusion metrics.
+    """
+    per_video = []
+    skipped = []
+    aucs = []
+    for vid, payload in scores_by_video.items():
+        labels = np.asarray(payload["labels"])
+        scores = np.asarray(payload["anomaly_scores"], dtype=np.float64)
+        n_pos = int((labels == 1).sum())
+        n_neg = int((labels == 0).sum())
+        if n_pos == 0 or n_neg == 0:
+            skipped.append(vid)
+            continue
+        ranks = _average_ranks(scores)
+        auc = float(
+            (ranks[labels == 1].sum() - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
+        )
+        per_video.append((vid, auc))
+        aucs.append(auc)
+    macro_auc = float(np.mean(aucs)) if aucs else None
+    return macro_auc, per_video, skipped
+
+
 def main():
     parser = _build_argparser()
     args = parser.parse_args()
@@ -124,10 +169,17 @@ def main():
             payload["anomaly_scores"] = smoothed
             offset += n
 
+    macro_auc, per_video_aucs, skipped_macro = macro_auc_from_scores_by_video(
+        scores_by_video
+    )
+
     output = {
         "scores_by_video": scores_by_video,
         "micro_auc": micro_auc,
+        "macro_auc": macro_auc,
         "num_videos": len(scores_by_video),
+        "num_macro_videos": len(per_video_aucs),
+        "skipped_macro_videos_one_class": skipped_macro,
     }
     os.makedirs(os.path.dirname(args.output_pkl) or ".", exist_ok=True)
     with open(args.output_pkl, "wb") as f:
@@ -135,6 +187,11 @@ def main():
     print(f"Saved STG-NF frame scores for {len(scores_by_video)} videos to {args.output_pkl}")
     if micro_auc is not None:
         print(f"Single-model Micro AUC (smoothed): {micro_auc * 100:.4f}%")
+    if macro_auc is not None:
+        print(
+            f"Single-model Macro AUC (smoothed, {len(per_video_aucs)} videos with"
+            f" both classes, {len(skipped_macro)} skipped): {macro_auc * 100:.4f}%"
+        )
 
 
 if __name__ == "__main__":
