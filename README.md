@@ -213,14 +213,16 @@ python train_eval.py --dataset ShanghaiTech --attention triplet \
 
 | Method | Stream | ShanghaiTech (Micro AUC) | Avenue (Micro AUC) |
 | :-- | :-- | ---: | ---: |
-| **STG-NF** | Pose | **84%** | **64.2%** |
+| **STG-NF** | Pose | **83.9%** | **64.2%** |
 | MULDE | Appearance | 79.7% | 81.4% |
 | PRISM (fusion) | Both | 89.9% | 83% |
 
-STG-NF is the stronger stream on ShanghaiTech (84% vs. MULDE's 79.7%) where
+STG-NF is the stronger stream on ShanghaiTech (83.9% vs. MULDE's 79.7%) where
 behavioural anomalies are dominant, but underperforms on Avenue (57%) where
 most anomalies are contextual (object-based). The fusion in PRISM leverages
-the complementary strengths of both streams.
+the complementary strengths of both streams. On Avenue the 64.2% export uses
+the YOLO26 + ViTPose++ extraction stack (the original AlphaPose stack scores
+57.0%, we are working to use a unified feature extractor).
 
 ---
 
